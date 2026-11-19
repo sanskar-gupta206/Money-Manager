@@ -3775,8 +3775,11 @@ function doPost(e) {
     function handleNoteInput(val) {
       const box = document.getElementById('tx-note-suggestions');
       if (!box) return;
-      const q = (val || '').trim().toLowerCase();
-      if (!q) {
+      const rawInput = val || '';
+      // Match against the active comma-separated segment if the user is typing a list
+      const lastCommaIdx = rawInput.lastIndexOf(',');
+      const activeSegment = (lastCommaIdx >= 0 ? rawInput.slice(lastCommaIdx + 1) : rawInput).trim().toLowerCase();
+      if (!activeSegment) {
         hideNoteSuggestions();
         return;
       }
@@ -3787,22 +3790,39 @@ function doPost(e) {
       for (const tx of sorted) {
         const note = (tx.note || '').trim();
         if (!note) continue;
-        const key = note.toLowerCase();
-        if (seen.has(key)) continue;
-        seen.add(key);
-        if (key.includes(q)) {
-          const cat = tx.type !== 'transfer' ? getCategoryById(tx.type, tx.categoryId) : null;
-          candidates.push({
-            note,
-            icon: tx.type === 'transfer' ? '⇄' : (cat ? cat.icon : '🏷️'),
-            sub: tx.subcategory || (cat ? cat.name : 'Transfer'),
-            startsWith: key.startsWith(q)
-          });
+        const cat = tx.type !== 'transfer' ? getCategoryById(tx.type, tx.categoryId) : null;
+        const subLabel = tx.subcategory || (cat ? cat.name : 'Transfer');
+        const icon = tx.type === 'transfer' ? '⇄' : (cat ? cat.icon : '🏷️');
+
+        // Extract comma-separated items and individual words from past notes
+        const parts = note
+          .split(/[,;/|]+/)
+          .map(p => p.trim())
+          .filter(Boolean);
+
+        const tokens = [...parts];
+        note.split(/[\s,;/|()\-–—]+/).forEach(w => {
+          const clean = w.trim();
+          if (clean.length >= 2) tokens.push(clean);
+        });
+
+        for (const token of tokens) {
+          const key = token.toLowerCase();
+          if (seen.has(key)) continue;
+          if (key.includes(activeSegment)) {
+            seen.add(key);
+            candidates.push({
+              note: token,
+              icon,
+              sub: subLabel,
+              startsWith: key.startsWith(activeSegment)
+            });
+          }
         }
       }
 
       candidates.sort((a, b) => Number(b.startsWith) - Number(a.startsWith));
-      noteSuggestionItems = candidates.slice(0, 6);
+      noteSuggestionItems = candidates.slice(0, 8);
       noteSuggestionIndex = -1;
 
       if (!noteSuggestionItems.length) {
@@ -3840,7 +3860,16 @@ function doPost(e) {
       const item = noteSuggestionItems[idx];
       if (!item) return;
       const input = document.getElementById('tx-note');
-      if (input) input.value = item.note;
+      if (input) {
+        const currentVal = input.value || '';
+        const lastCommaIdx = currentVal.lastIndexOf(',');
+        if (lastCommaIdx >= 0) {
+          const prefix = currentVal.slice(0, lastCommaIdx + 1).trimEnd();
+          input.value = `${prefix} ${item.note}`;
+        } else {
+          input.value = item.note;
+        }
+      }
       hideNoteSuggestions();
     }
 
