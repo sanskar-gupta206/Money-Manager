@@ -1748,7 +1748,10 @@ function doGet(e) {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const stateSheet = ss.getSheetByName('_AppState');
     if (!stateSheet) return jsonResponse({ ok: true, empty: true });
-    const raw = stateSheet.getRange('A1').getValue();
+    const lastRow = stateSheet.getLastRow();
+    if (lastRow < 1) return jsonResponse({ ok: true, empty: true });
+    const values = stateSheet.getRange(1, 1, lastRow, 1).getValues();
+    const raw = values.map(r => r[0] || '').join('');
     if (!raw) return jsonResponse({ ok: true, empty: true });
     return jsonResponse({ ok: true, empty: false, state: JSON.parse(raw) });
   } catch (err) {
@@ -1769,9 +1772,18 @@ function doPost(e) {
 
     const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-    // 1. Save full JSON snapshot for exact cross-device restore
+    // 1. Save full JSON snapshot across chunks (avoids 50,000-char single-cell limit)
     const stateSheet = getOrCreateSheet(ss, '_AppState');
-    stateSheet.getRange('A1').setValue(JSON.stringify(state));
+    stateSheet.clearContents();
+    const jsonStr = JSON.stringify(state);
+    const chunkSize = 40000;
+    const chunks = [];
+    for (let i = 0; i < jsonStr.length; i += chunkSize) {
+      chunks.push([jsonStr.slice(i, i + chunkSize)]);
+    }
+    if (chunks.length > 0) {
+      stateSheet.getRange(1, 1, chunks.length, 1).setValues(chunks);
+    }
 
     // 2. Write human-readable Transactions tab
     const txSheet = getOrCreateSheet(ss, 'Transactions');
