@@ -2579,6 +2579,12 @@ function doPost(e) {
       const net = totalIncome - totalExpense;
 
       document.getElementById('tx-summary-income').textContent = formatCurrency(totalIncome);
+      document.getElementById('tx-summary-expense').textContent = formatCurrency(totalExpense);
+      const totalEl = document.getElementById('tx-summary-total');
+      totalEl.textContent = formatCurrency(net);
+      totalEl.className = `mt-1 text-sm sm:text-xl font-semibold tracking-tight tabular-nums truncate ${
+        net < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-900 dark:text-zinc-100'
+      }`;
       document.getElementById('tx-record-count').textContent = `${txs.length} ${txs.length === 1 ? 'record' : 'records'}${txScope === 'lifetime' ? ' (Lifetime)' : ''}`;
 
       const dailyBtn = document.getElementById('subview-daily-btn');
