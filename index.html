@@ -1188,11 +1188,12 @@
     }
 
     // Global runtime state
+    const _initNow = new Date();
     let profilesMeta = loadProfilesMeta();
     let state = loadState(profilesMeta.activeProfileId);
     let sheetsConfig = loadSheetsConfig(profilesMeta.activeProfileId);
-    let currentYear = 2026;
-    let currentMonth = 10; // 0-indexed (10 = Nov)
+    let currentYear = _initNow.getFullYear();
+    let currentMonth = _initNow.getMonth(); // Automatically defaults to current month
     let syncStatus = 'local'; // 'local' | 'syncing' | 'synced' | 'error'
     let syncDebounceTimer = null;
     let pendingDeleteProfileId = null;
@@ -3865,9 +3866,10 @@ function doPost(e) {
     }
 
     function confirmResetSampleData() {
+      const now = new Date();
       state = getDefaultSeedState();
-      currentYear = 2026;
-      currentMonth = 10;
+      currentYear = now.getFullYear();
+      currentMonth = now.getMonth();
       selectedAccountFilter = 'all';
       searchQuery = '';
       selectedStatsCategoryId = null;
