@@ -2463,14 +2463,6 @@ function doPost(e) {
         if (!tx.date) return false;
         if (!isLifetime && !tx.date.startsWith(monthPrefix)) return false;
 
-        if (tx.isSettlementEntry) return false;
-        if (tx.type === 'expense' && Array.isArray(tx.splits) && tx.splits.length > 0 && getPersonalExpenseAmount(tx) === 0) {
-          return false;
-        }
-        if (isRequestTransaction(tx) && !tx.isShortfallAdjustment) {
-          return false;
-        }
-
         if (filterAccountIds) {
           if (!filterAccountIds.has(tx.accountId) && !filterAccountIds.has(tx.toAccountId)) {
             return false;
@@ -2802,9 +2794,10 @@ function doPost(e) {
 
           const isReq = isRequestTransaction(tx);
           const hasSplit = tx.type === 'expense' && Array.isArray(tx.splits) && tx.splits.length > 0;
-          const displayAmt = tx.type === 'expense' ? getPersonalExpenseAmount(tx) : (Number(tx.amount) || 0);
+          const isAnyRequestRow = isReq || hasSplit;
+          const displayAmt = Number(tx.amount) || 0;
           const reimbBadgeHtml = hasSplit
-            ? `<span class="inline-flex items-center px-1.5 py-0.5 bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-medium tabular-nums">My Share (${formatCurrency(tx.amount)} paid)</span>`
+            ? `<span class="inline-flex items-center px-1.5 py-0.5 bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-medium tabular-nums">My Share: ${formatCurrency(getPersonalExpenseAmount(tx))}</span>`
             : (isReq
               ? `<span class="inline-flex items-center px-1.5 py-0.5 bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-medium">Request</span>`
               : '');
@@ -2814,7 +2807,7 @@ function doPost(e) {
             : '';
 
           let amtColor = 'text-zinc-800 dark:text-zinc-200';
-          if (isReq) {
+          if (isAnyRequestRow) {
             amtColor = 'text-amber-500 dark:text-amber-400';
           } else if (tx.type === 'income') {
             amtColor = 'text-blue-600 dark:text-blue-400';
@@ -2823,7 +2816,7 @@ function doPost(e) {
           }
 
           return `
-            <div onclick="openTransactionModal('${tx.id}')" class="px-4 sm:px-5 py-3 hover:bg-zinc-50/80 dark:hover:bg-white/[0.02] cursor-pointer grid grid-cols-12 items-center gap-2 sm:gap-3 transition">
+            <div onclick="openTransactionModal('${tx.id}')" class="px-4 sm:px-5 py-3 hover:bg-zinc-50/80 dark:hover:bg-white/[0.02] cursor-pointer grid grid-cols-12 items-center gap-2 sm:gap-3 transition ${isAnyRequestRow ? 'bg-amber-500/[0.06] dark:bg-amber-400/[0.05]' : ''}">
               <div class="col-span-4 sm:col-span-3 min-w-0">${leftHtml}</div>
               <div class="col-span-5 sm:col-span-6 min-w-0">
                 <div class="text-xs sm:text-[13px] font-medium text-zinc-900 dark:text-zinc-100 truncate">${escapeHtml(tx.note || (cat ? cat.name : 'Transfer'))}</div>
@@ -2952,6 +2945,7 @@ function doPost(e) {
               txId: tx.id,
               splitIndex: idx,
               date: tx.date,
+              accountId: tx.accountId,
               note: tx.note || (getCategoryById('expense', tx.categoryId)?.name || 'Split Expense'),
               amount: amt,
               paidAmount: paid,
@@ -2969,6 +2963,7 @@ function doPost(e) {
             txId: tx.id,
             splitIndex: null,
             date: tx.date,
+            accountId: tx.accountId,
             note: tx.note || tx.subcategory || 'Request',
             amount: amt,
             paidAmount: paid,
@@ -3089,41 +3084,84 @@ function doPost(e) {
           `;
         }).join('');
       } else {
-        const allSettlements = [];
-        filteredPeople.forEach(p => {
-          p.settlements.forEach(s => allSettlements.push(s));
-        });
-        allSettlements.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        const settledPeople = filteredPeople.map(p => {
+          const entries = [];
+          p.items.forEach(it => {
+            if (it.settled || it.paidAmount > 0.009) {
+              entries.push({
+                entryType: 'expense',
+                txId: it.txId,
+                date: it.date,
+                amount: it.amount,
+                accountId: it.accountId,
+                note: it.note
+              });
+            }
+          });
+          p.settlements.forEach(s => {
+            entries.push({
+              entryType: 'settlement',
+              txId: s.txId,
+              date: s.date,
+              amount: s.amount,
+              accountId: s.accountId,
+              note: s.note
+            });
+          });
+          entries.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (a.entryType === 'settlement' ? -1 : 1));
+          return { ...p, entries };
+        }).filter(p => p.entries.length > 0);
 
-        if (!allSettlements.length) {
-          container.innerHTML = `<div class="bg-white dark:bg-[#111113] border border-zinc-200/70 dark:border-white/[0.06] p-8 text-center text-xs text-zinc-400">No settled request payments recorded yet.</div>`;
+        if (!settledPeople.length) {
+          container.innerHTML = `<div class="bg-white dark:bg-[#111113] border border-zinc-200/70 dark:border-white/[0.06] p-8 text-center text-xs text-zinc-400">No settled request entries recorded yet.</div>`;
           return;
         }
 
-        container.innerHTML = `
-          <div class="bg-white dark:bg-[#111113] border border-zinc-200/70 dark:border-white/[0.06] divide-y divide-zinc-100 dark:divide-white/[0.04]">
-            ${allSettlements.map(s => {
-              const acc = getAccountById(s.accountId);
-              return `
-                <div onclick="openEditSettlementModal('${escapeAttr(s.txId)}')" class="px-4 sm:px-5 py-3 hover:bg-zinc-50/80 dark:hover:bg-white/[0.02] cursor-pointer flex items-center justify-between gap-3 transition">
-                  <div class="min-w-0">
-                    <div class="flex items-center gap-2">
-                      <span class="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-white truncate">${escapeHtml(s.personName)}</span>
-                      <span class="px-1.5 py-0.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-medium">Settled</span>
-                    </div>
-                    <div class="text-[11px] text-zinc-400 dark:text-zinc-500 mt-0.5 tabular-nums">
-                      ${escapeHtml(s.date)} · ${escapeHtml(s.note)} · To ${escapeHtml(acc ? getAccountDisplayName(acc) : 'Account')}
-                    </div>
-                  </div>
-                  <div class="flex items-center gap-2.5 shrink-0">
-                    <div class="text-xs sm:text-sm font-semibold text-blue-600 dark:text-blue-400 tabular-nums">+${formatCurrency(s.amount)}</div>
-                    <i class="ph ph-pencil-simple text-xs text-zinc-400"></i>
-                  </div>
+        container.innerHTML = settledPeople.map(p => `
+          <div class="bg-white dark:bg-[#111113] border border-zinc-200/70 dark:border-white/[0.06] overflow-hidden">
+            <div class="px-4 sm:px-5 py-3 bg-zinc-50/80 dark:bg-white/[0.02] border-b border-zinc-100 dark:border-white/[0.06] flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-8 h-8 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">
+                  ${escapeHtml(p.name.slice(0, 2).toUpperCase())}
                 </div>
-              `;
-            }).join('')}
+                <div class="min-w-0">
+                  <h3 class="text-sm font-semibold text-zinc-950 dark:text-white truncate">${escapeHtml(p.name)}</h3>
+                  <p class="text-[11px] text-zinc-500 dark:text-zinc-400">${p.entries.length} ${p.entries.length === 1 ? 'record' : 'records'}</p>
+                </div>
+              </div>
+              <div class="text-right shrink-0">
+                <p class="text-[10px] uppercase tracking-wider text-zinc-400">Total Received</p>
+                <p class="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">${formatCurrency(p.settledTotal)}</p>
+              </div>
+            </div>
+            <div class="divide-y divide-zinc-100 dark:divide-white/[0.04]">
+              ${p.entries.map(entry => {
+                const acc = getAccountById(entry.accountId);
+                const isExp = entry.entryType === 'expense';
+                const clickHandler = isExp
+                  ? `openTransactionModal('${escapeAttr(entry.txId)}')`
+                  : `openEditSettlementModal('${escapeAttr(entry.txId)}')`;
+                return `
+                  <div onclick="${clickHandler}" class="px-4 sm:px-5 py-2.5 hover:bg-zinc-50/80 dark:hover:bg-white/[0.02] cursor-pointer flex items-center justify-between gap-3 transition">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <span class="text-xs font-medium text-zinc-900 dark:text-white truncate">${escapeHtml(entry.note)}</span>
+                        <span class="px-1.5 py-0.5 ${isExp ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400' : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'} text-[10px] font-medium">${isExp ? 'Paid Out (Settled)' : 'Received'}</span>
+                      </div>
+                      <div class="text-[11px] text-zinc-400 dark:text-zinc-500 mt-0.5 tabular-nums">
+                        ${escapeHtml(entry.date)} · ${isExp ? 'From' : 'To'} ${escapeHtml(acc ? getAccountDisplayName(acc) : 'Account')}
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-2.5 shrink-0">
+                      <div class="text-xs sm:text-sm font-semibold ${isExp ? 'text-amber-500 dark:text-amber-400' : 'text-blue-600 dark:text-blue-400'} tabular-nums">${isExp ? '-' : '+'}${formatCurrency(entry.amount)}</div>
+                      <i class="ph ph-pencil-simple text-xs text-zinc-400"></i>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
           </div>
-        `;
+        `).join('');
       }
     }
 
