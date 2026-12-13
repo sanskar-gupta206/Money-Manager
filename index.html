@@ -671,7 +671,7 @@
             <div class="grid grid-cols-2 gap-2 items-end">
               <div>
                 <label class="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">My Own Share (₹0 if 100% theirs)</label>
-                <input id="tx-my-share" type="number" step="0.01" min="0" value="0" oninput="onTxAmountOrSplitChange()" class="w-full px-3 py-1.5 bg-white dark:bg-[#111113] border border-zinc-200 dark:border-white/[0.1] text-sm font-semibold tabular-nums text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-500" />
+                <input id="tx-my-share" type="number" step="0.01" min="0" value="0" oninput="onTxMyShareInput()" class="w-full px-3 py-1.5 bg-white dark:bg-[#111113] border border-zinc-200 dark:border-white/[0.1] text-sm font-semibold tabular-nums text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-500" />
               </div>
               <div class="flex gap-1.5">
                 <button type="button" onclick="setFullAmountForSomeone()" class="flex-1 py-1.5 px-2 bg-zinc-200/80 dark:bg-white/[0.07] hover:bg-zinc-300 dark:hover:bg-white/15 text-[11px] font-medium text-zinc-800 dark:text-zinc-200 transition">100% Theirs</button>
@@ -4654,13 +4654,13 @@ function doPost(e) {
       div.dataset.settled = settled ? '1' : '0';
       div.innerHTML = `
         <input type="text" value="${escapeAttr(person)}" placeholder="Person name (e.g. Aman)" class="split-person-input flex-1 min-w-0 px-2.5 py-1.5 bg-white dark:bg-[#111113] border border-zinc-200 dark:border-white/[0.1] text-xs text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-500" />
-        <input type="number" step="0.01" min="0" value="${amount !== '' ? amount : ''}" oninput="onTxAmountOrSplitChange()" placeholder="Share" class="split-amt-input w-24 px-2.5 py-1.5 bg-white dark:bg-[#111113] border border-zinc-200 dark:border-white/[0.1] text-xs font-semibold tabular-nums text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-500" />
-        <button type="button" onclick="this.parentElement.remove(); onTxAmountOrSplitChange();" class="w-7 h-7 hover:bg-rose-500/10 text-zinc-400 hover:text-rose-500 flex items-center justify-center shrink-0">
+        <input type="number" step="0.01" min="0" value="${amount !== '' ? amount : ''}" oninput="onTxSplitPersonAmountInput(this)" placeholder="Share" class="split-amt-input w-24 px-2.5 py-1.5 bg-white dark:bg-[#111113] border border-zinc-200 dark:border-white/[0.1] text-xs font-semibold tabular-nums text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-500" />
+        <button type="button" onclick="this.parentElement.remove(); onTxAmountOrSplitChange(true);" class="w-7 h-7 hover:bg-rose-500/10 text-zinc-400 hover:text-rose-500 flex items-center justify-center shrink-0">
           <i class="ph ph-x text-xs"></i>
         </button>
       `;
       rows.appendChild(div);
-      onTxAmountOrSplitChange();
+      onTxAmountOrSplitChange(amount === '');
     }
 
     function setFullAmountForSomeone() {
@@ -4673,7 +4673,7 @@ function doPost(e) {
         rows[0].querySelector('.split-amt-input').value = total;
         for (let i = 1; i < rows.length; i++) rows[i].querySelector('.split-amt-input').value = '0';
       }
-      onTxAmountOrSplitChange();
+      onTxAmountOrSplitChange(false);
     }
 
     function splitEquallyAcrossAll() {
@@ -4687,17 +4687,150 @@ function doPost(e) {
       rows.forEach(r => {
         r.querySelector('.split-amt-input').value = each;
       });
-      onTxAmountOrSplitChange();
+      onTxAmountOrSplitChange(false);
     }
 
-    function onTxAmountOrSplitChange() {
+    function onTxMyShareInput() {
       const chk = document.getElementById('tx-split-toggle');
       if (!chk || !chk.checked) return;
+      const total = round2(parseFloat(document.getElementById('tx-amount').value) || 0);
       const myShare = round2(parseFloat(document.getElementById('tx-my-share').value) || 0);
       const rows = Array.from(document.querySelectorAll('#tx-split-rows .split-row'));
+      if (rows.length > 0 && total > 0) {
+        const remForOthers = Math.max(0, round2(total - myShare));
+        const each = round2(remForOthers / rows.length);
+        let assigned = 0;
+        rows.forEach((r, idx) => {
+          const val = idx === rows.length - 1 ? Math.max(0, round2(remForOthers - assigned)) : each;
+          assigned = round2(assigned + val);
+          r.querySelector('.split-amt-input').value = val;
+        });
+      }
+      onTxAmountOrSplitChange(false);
+    }
+
+    function onTxSplitPersonAmountInput(changedInput) {
+      const chk = document.getElementById('tx-split-toggle');
+      if (!chk || !chk.checked) return;
+      const total = round2(parseFloat(document.getElementById('tx-amount').value) || 0);
+      const myShare = round2(parseFloat(document.getElementById('tx-my-share').value) || 0);
+      const rows = Array.from(document.querySelectorAll('#tx-split-rows .split-row'));
+      const changedRow = changedInput.closest('.split-row');
+      const otherRows = rows.filter(r => r !== changedRow);
+
+      if (total > 0) {
+        const enteredVal = round2(parseFloat(changedInput.value) || 0);
+        if (otherRows.length > 0) {
+          // Distribute the remaining balance among the other people rows
+          const remForOtherPeople = Math.max(0, round2(total - myShare - enteredVal));
+          const each = round2(remForOtherPeople / otherRows.length);
+          let assigned = 0;
+          otherRows.forEach((r, idx) => {
+            const val = idx === otherRows.length - 1 ? Math.max(0, round2(remForOtherPeople - assigned)) : each;
+            assigned = round2(assigned + val);
+            r.querySelector('.split-amt-input').value = val;
+          });
+        } else {
+          // Only 1 person in split: auto-adjust My Own Share so total matches
+          document.getElementById('tx-my-share').value = Math.max(0, round2(total - enteredVal));
+        }
+      }
+      onTxAmountOrSplitChange(false);
+    }
+
+    function onTxAmountOrSplitChange(rebalanceOthers = true) {
+      const chk = document.getElementById('tx-split-toggle');
+      if (!chk || !chk.checked) return;
+      const total = round2(parseFloat(document.getElementById('tx-amount').value) || 0);
+      const myShare = round2(parseFloat(document.getElementById('tx-my-share').value) || 0);
+      const rows = Array.from(document.querySelectorAll('#tx-split-rows .split-row'));
+
+      if (rebalanceOthers && rows.length > 0 && total > 0) {
+        const remForOthers = Math.max(0, round2(total - myShare));
+        const each = round2(remForOthers / rows.length);
+        let assigned = 0;
+        rows.forEach((r, idx) => {
+          const val = idx === rows.length - 1 ? Math.max(0, round2(remForOthers - assigned)) : each;
+          assigned = round2(assigned + val);
+          r.querySelector('.split-amt-input').value = val;
+        });
+      }
+
       const othersSum = round2(rows.reduce((s, r) => s + (parseFloat(r.querySelector('.split-amt-input').value) || 0), 0));
       document.getElementById('tx-split-my-preview').textContent = formatCurrency(myShare);
       document.getElementById('tx-split-others-preview').textContent = formatCurrency(othersSum);
+    }
+
+    /* Fullscreen Amount Calculator Helpers */
+    function evaluateCalculatorExpr(expr) {
+      const cleaned = String(expr || '')
+        .replace(/×/g, '*')
+        .replace(/÷/g, '/')
+        .replace(/−/g, '-')
+        .replace(/(\d+(?:\.\d+)?)%/g, '($1/100)')
+        .replace(/[^0-9+\-*/().\s]/g, '')
+        .replace(/[+\-*/.]+$/, '');
+      if (!cleaned.trim()) return 0;
+      try {
+        const val = Function(`"use strict"; return (${cleaned});`)();
+        return Number.isFinite(val) ? round2(val) : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function updateCalculatorPageDisplay() {
+      const exprEl = document.getElementById('calc-page-expr');
+      const resEl = document.getElementById('calc-page-result');
+      if (exprEl) exprEl.textContent = calcPageExpr || '0';
+      const val = evaluateCalculatorExpr(calcPageExpr);
+      if (resEl) {
+        resEl.textContent = val !== null
+          ? val.toLocaleString('en-IN', { maximumFractionDigits: 2 })
+          : 'Error';
+      }
+    }
+
+    function openCalculatorModal() {
+      const currentAmt = document.getElementById('tx-amount').value;
+      calcPageExpr = currentAmt && Number(currentAmt) > 0 ? String(currentAmt) : '';
+      const currEl = document.getElementById('calc-page-currency');
+      if (currEl) currEl.textContent = state.currency || '₹';
+      updateCalculatorPageDisplay();
+      openModal('calculator-modal');
+    }
+
+    function calcPagePress(token) {
+      if (token === 'C') {
+        calcPageExpr = '';
+        updateCalculatorPageDisplay();
+        return;
+      }
+      if (token === 'BS') {
+        calcPageExpr = calcPageExpr.slice(0, -1);
+        updateCalculatorPageDisplay();
+        return;
+      }
+      const ops = ['+', '-', '*', '/'];
+      if (ops.includes(token)) {
+        if (!calcPageExpr && token !== '-') return;
+        if (ops.includes(calcPageExpr.slice(-1))) {
+          calcPageExpr = calcPageExpr.slice(0, -1) + token;
+        } else {
+          calcPageExpr += token;
+        }
+      } else {
+        calcPageExpr += token;
+      }
+      updateCalculatorPageDisplay();
+    }
+
+    function calcPageEquals() {
+      const val = evaluateCalculatorExpr(calcPageExpr);
+      if (val !== null) {
+        calcPageExpr = String(val);
+        updateCalculatorPageDisplay();
+      }
     }
 
     function applyCalculatorDone() {
@@ -4707,7 +4840,7 @@ function doPost(e) {
         return;
       }
       document.getElementById('tx-amount').value = val;
-      onTxAmountOrSplitChange();
+      onTxAmountOrSplitChange(true);
       closeModal('calculator-modal');
       showToast(`Applied ${formatCurrency(val)}`);
     }
